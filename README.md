@@ -1,6 +1,6 @@
 # MigrateX — Automated Database Migration & Validation System
 
-[![MigrateX CI](https://github.com/<owner>/<repo>/actions/workflows/etl-validation-tests.yml/badge.svg)](https://github.com/<owner>/<repo>/actions/workflows/etl-validation-tests.yml)
+[![MigrateX CI](https://github.com/rudraanii/migratex-data-migration-validation/actions/workflows/etl-validation-tests.yml/badge.svg)](https://github.com/rudraanii/migratex-data-migration-validation/actions/workflows/etl-validation-tests.yml)
 
 ## Overview
 
