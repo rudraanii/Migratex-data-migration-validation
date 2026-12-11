@@ -1,0 +1,225 @@
+{
+  "info": {
+    "name": "MigrateX Automated Database Migration API",
+    "_postman_id": "8e3b7a10-4b22-4f99-9a7d-migratex0001",
+    "description": "Postman collection covering health, source seeding, migration lifecycle, independent validation, reporting, and negative API checks.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "job_id",
+      "value": "MIG-001"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Databases healthy', function () { pm.expect(pm.response.json().status).to.eql('healthy'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/health"
+      }
+    },
+    {
+      "name": "Seed Legacy Source (CSV)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Seeded 25 records', function () { pm.expect(pm.response.json().seeded_customers).to.eql(25); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mode\": \"csv\",\n  \"csv_path\": \"data/source/customers_source.csv\",\n  \"clear_existing\": true\n}"
+        },
+        "url": "{{base_url}}/sources/seed"
+      }
+    },
+    {
+      "name": "Create Migration Job",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+              "var data = pm.response.json();",
+              "pm.collectionVariables.set('job_id', data.job_id);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"source\": \"legacy_db\",\n  \"target\": \"modern_db\",\n  \"batch_size\": 10,\n  \"max_retries\": 3,\n  \"backoff_seconds\": 0.05\n}"
+        },
+        "url": "{{base_url}}/migrations"
+      }
+    },
+    {
+      "name": "Start Migration Job",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/migrations/{{job_id}}/start?background=false"
+      }
+    },
+    {
+      "name": "Get Migration Status",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Job completed', function () { pm.expect(pm.response.json().status).to.eql('COMPLETED'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/migrations/{{job_id}}"
+      }
+    },
+    {
+      "name": "Validate Migration Job",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Validation PASSED', function () { pm.expect(pm.response.json().status).to.eql('PASSED'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/migrations/{{job_id}}/validate"
+      }
+    },
+    {
+      "name": "Get Migration Report (JSON)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Ready for sign-off', function () { pm.expect(pm.response.json().ready_for_signoff).to.eql(true); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/migrations/{{job_id}}/report?format=json"
+      }
+    },
+    {
+      "name": "Negative - Missing Job Returns 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 404', function () { pm.response.to.have.status(404); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/migrations/MIG-DOES-NOT-EXIST"
+      }
+    },
+    {
+      "name": "Negative - Invalid Payload Returns 422",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 422', function () { pm.response.to.have.status(422); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"source\": \"legacy_db\",\n  \"target\": \"modern_db\",\n  \"batch_size\": 0\n}"
+        },
+        "url": "{{base_url}}/migrations"
+      }
+    }
+  ]
+}

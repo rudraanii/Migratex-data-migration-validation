@@ -87,6 +87,8 @@ class RollbackResponse(BaseModel):
     status: str
     deleted_accounts: int
     deleted_customers: int
+    restored_accounts: int = 0
+    restored_customers: int = 0
 
 
 class ValidationResponse(BaseModel):
@@ -94,13 +96,18 @@ class ValidationResponse(BaseModel):
     status: str
     source_count: int
     target_count: int
+    accounts_source_count: int = 0
+    accounts_target_count: int = 0
     missing_count: int
     extra_count: int
+    missing_account_count: int = 0
+    extra_account_count: int = 0
     duplicate_count: int
     schema_mismatches: int
     transformation_mismatches: int
     aggregate_mismatches: int
     referential_integrity_errors: int
+    checksum_mismatches: int = 0
     data_quality_errors: int
     checks: dict[str, bool]
     details: dict[str, Any]

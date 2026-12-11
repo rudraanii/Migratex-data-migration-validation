@@ -80,3 +80,19 @@ def test_retry_failed_job_endpoint_recovers_failed_batches(api_client):
     # Retrying when no failed batches exist returns 409 Conflict
     assert api_client.post(f"/migrations/{job_id}/retry?background=false").status_code == 409
 
+
+@pytest.mark.api
+def test_rollback_endpoint_returns_409_when_worker_alive(api_client, monkeypatch):
+    api_client.post("/sources/seed", json={"mode": "csv", "clear_existing": True})
+    job_id = api_client.post("/migrations", json={"batch_size": 10}).json()["job_id"]
+    job_manager = api_client.app.state.job_manager
+
+    def simulate_alive_worker(_jid: str):
+        raise ValueError(f"Cannot rollback job '{_jid}': migration worker is still alive")
+
+    monkeypatch.setattr(job_manager, "rollback_job", simulate_alive_worker)
+    resp = api_client.post(f"/migrations/{job_id}/rollback")
+    assert resp.status_code == 409
+    assert "still alive" in resp.json()["detail"]
+
+

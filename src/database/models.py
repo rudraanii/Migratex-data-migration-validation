@@ -191,6 +191,10 @@ class MigrationJob(MetadataBase):
         cascade="all, delete-orphan",
         order_by="MigrationSignoff.created_at",
     )
+    snapshots: Mapped[list[MigrationTargetSnapshot]] = relationship(
+        back_populates="job",
+        cascade="all, delete-orphan",
+    )
 
 
 class MigrationBatch(MetadataBase):
@@ -311,3 +315,26 @@ class MigrationSignoff(MetadataBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     job: Mapped[MigrationJob] = relationship(back_populates="signoffs")
+
+
+class MigrationTargetSnapshot(MetadataBase):
+    """Stores pre-existing target row values before overwrite so rollback restores them safely."""
+
+    __tablename__ = "migration_target_snapshots"
+    __table_args__ = (
+        UniqueConstraint("job_id", "table_name", "record_id", name="uq_snapshot_job_table_record"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("migration_jobs.job_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    table_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    record_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    old_row_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    job: Mapped[MigrationJob] = relationship(back_populates="snapshots")

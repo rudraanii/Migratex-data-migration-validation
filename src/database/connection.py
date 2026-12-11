@@ -22,12 +22,17 @@ def _default_sqlite_url(filename: str) -> str:
 def _configure_sqlite_engine(engine: Engine, is_memory: bool) -> None:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+        dbapi_connection.isolation_level = None
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         if not is_memory:
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA busy_timeout=5000")
         cursor.close()
+
+    @event.listens_for(engine, "begin")
+    def _do_begin(conn) -> None:
+        conn.exec_driver_sql("BEGIN")
 
 
 def _build_engine(url: str) -> Engine:

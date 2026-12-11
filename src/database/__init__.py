@@ -11,6 +11,7 @@ from src.database.models import (
     MigrationFailedRecord,
     MigrationJob,
     MigrationSignoff,
+    MigrationTargetSnapshot,
     MigrationValidation,
     ModernAccount,
     ModernBase,
@@ -34,4 +35,5 @@ __all__ = [
     "MigrationFailedRecord",
     "MigrationValidation",
     "MigrationSignoff",
+    "MigrationTargetSnapshot",
 ]

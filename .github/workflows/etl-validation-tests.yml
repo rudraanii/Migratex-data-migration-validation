@@ -22,7 +22,7 @@ jobs:
       - name: Run file-based ETL baseline
         run: python run_etl.py
 
-      - name: Apply Alembic database schemas
+      - name: Apply Alembic SQLite database schemas
         run: alembic upgrade head
 
       - name: Run unit, integration, API, regression, and ETL validation suites
@@ -35,6 +35,11 @@ jobs:
             --html=reports/pytest-report.html \
             --self-contained-html \
             --alluredir=reports/allure-results
+
+      - name: Run curl API smoke suite
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/test_api.sh
 
       - name: Run end-to-end CLI migration and quality report check
         run: |
@@ -52,11 +57,3 @@ jobs:
             reports/
             logs/
           if-no-files-found: ignore
-
-  docker-build:
-    needs: test-and-validate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build MigrateX Docker image
-        run: docker build -t migratex:ci .

@@ -1,20 +1,23 @@
 # MigrateX — Automated Database Migration & Validation System
 
+[![MigrateX CI](https://github.com/<owner>/<repo>/actions/workflows/etl-validation-tests.yml/badge.svg)](https://github.com/<owner>/<repo>/actions/workflows/etl-validation-tests.yml)
+
 ## Overview
 
-**MigrateX** is an end-to-end automated database migration, orchestration, validation, reporting, and load-testing platform built on Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL/SQLite, Pytest, Locust, and Docker.
+**MigrateX** is a local automated database migration, orchestration, validation, reporting, and load-testing platform built on Python 3.12, FastAPI, SQLAlchemy, Alembic, SQLite, Pytest, and Locust.
 
-It evolves the original file-based CSV/Excel/JSON ETL validation framework into a full migration management system while keeping 100% backward compatibility with existing file-based ETL pipelines and tests.
+> Note: All local tests, CLI migrations, API smoke checks, and benchmarks are verified on **SQLite**. PostgreSQL connection/Docker support exists in code ([connection.py](src/database/connection.py), [docker-compose.yml](docker-compose.yml)) but is **not verified** in a live PostgreSQL or Docker runtime in this environment.
+
+It evolves the original file-based CSV/Excel/JSON ETL validation framework into a full migration management system while keeping backward compatibility with the existing file-based ETL pipeline and test suite.
 
 ## Core Features
 
 - **Database-to-Database Migration**: Extracts customer and account records from `legacy_db` (`legacy_customers`, `legacy_accounts`), applies schema mapping and standardization (`first_name` + `last_name` → `full_name`, `email_address` → `email`, `country_code` → `country`, `customer_status` → `status`, `total_spent` → `customer_tier`), and upserts idempotently into `modern_db` (`modern_customers`, `modern_accounts`).
-- **Job Orchestration & Lifecycle Control**: Create migration jobs (`MIG-001`), start background worker execution, pause cleanly at batch boundaries, resume from committed checkpoints, detect failed/orphaned jobs, and roll back migrated records cleanly.
-- **Batch-Wise Migration & Checkpointing**: Partitions large datasets (e.g., 100,000 customer records) into configurable batches (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `ROLLED_BACK`) and persists checkpoints (`last_completed_batch`, `last_customer_id`).
-- **Recoverable Auto-Retry & Transactional Rollback**: Distinguishes transient recoverable failures (DB timeouts, connection loss, locks) from non-recoverable errors (constraint/schema failures), rolls back uncommitted batch transactions immediately on error, and retries recoverable failures with exponential backoff.
-- **Independent Validation & QA Engine**: Independently queries `legacy_db` and `modern_db` to verify schema compliance, record reconciliation (missing/extra/field preservation), duplicate detection, data quality, transformation accuracy, aggregates, and foreign-key referential integrity.
-- **Reporting & Gated Sign-Off**: Generates JSON and HTML migration quality reports with batch timelines, failed-record diagnostics, validation checklists, and a sign-off workflow that blocks approval unless all mandatory checks pass.
-- **Performance & Load Testing**: Includes a reproducible 100k-record batch-size benchmark (`performance/benchmark.py`) and Locust API load tests (`performance/locustfile.py`).
+- **Job Orchestration & Concurrency Safety**: Create migration jobs (`MIG-001`), start background workers via atomic DB status claiming (`UPDATE ... WHERE status IN ('CREATED','PAUSED','FAILED')`), pause cleanly at batch boundaries, resume from committed checkpoints, detect failed/stale jobs, and block duplicate job starts or rollbacks while a worker thread is still alive.
+- **Snapshot-Safe Rollback**: Captures pre-existing target rows once per job into `migration_target_snapshots` before batch upserts so rolling back restores pre-existing target records rather than deleting them, while removing newly created job rows idempotently.
+- **Recoverable Auto-Retry & Per-Record Failure Diagnosis**: Retries transient recoverable errors (`RecoverableMigrationError`, timeouts, lock errors) with exponential backoff, rolls back failed batch transactions immediately, and pinpoints exact failing records (`diagnose_batch_failure` via savepoint rollback-only execution) into `migration_failed_records`.
+- **Independent Validation & Checksum Proof**: Independently queries `legacy_db` and `modern_db` to verify schema compliance, customer & account reconciliation (missing/extra `customer_id` and `account_id`), duplicates, data quality, transformations, aggregates, referential integrity, and **SHA256 row & sorted dataset checksums** (`source_digest` vs. `target_digest`).
+- **Reporting & Simulated Sign-Off**: Generates JSON and HTML proof reports (rows moved, missing/extra IDs, duplicates, SHA256 digests, final `PASS`/`FAIL` verdict) and gates simulated sign-off approval on passing validation checks.
 
 ## Architecture
 
@@ -23,11 +26,11 @@ flowchart TD
     API["Layer 1: FastAPI Control API & CLI"] --> ORCH["Layer 2: Orchestrator (JobManager, BatchProcessor, CheckpointManager, RetryManager)"]
     ORCH --> SRC["Layer 3A: Legacy Source DB (legacy_db / CSV)"]
     ORCH --> TGT["Layer 3B: Modern Target DB (modern_db)"]
-    ORCH --> META["Metadata Store (Jobs, Batches, Checkpoints, Failures, Sign-Offs)"]
-    VAL["Layer 4: Independent Validation Engine"] --> SRC
+    ORCH --> META["Metadata Store (Jobs, Batches, Checkpoints, Snapshots, Failures, Sign-Offs)"]
+    VAL["Layer 4: Independent Validation Engine (Schema, Recon, Quality, Ref Integrity, SHA256 Checksums)"] --> SRC
     VAL --> TGT
     VAL --> META
-    VAL --> REP["Layer 6: Reporting & Sign-Off (JSON / HTML)"]
+    VAL --> REP["Layer 6: Reporting & Simulated Sign-Off (JSON / HTML)"]
     PERF["Layer 5: Locust Load Tests, Benchmarks & Structured Logs"] --> API
 ```
 
@@ -49,7 +52,8 @@ flowchart TD
 data/                     Source CSV/Excel/JSON, negative fixtures, expected schema, local SQLite DBs
 migrations/               Alembic schema migration scripts for legacy, modern, and metadata DBs
 performance/              Locust load tests, batch benchmark runner, and benchmark results
-scripts/                  Linux/macOS operational scripts (start, validate, regression, report)
+postman/                  Postman v2.1 API collection (migratex.postman_collection.json)
+scripts/                  Linux/macOS operational & API curl smoke scripts
 src/
   api/                    FastAPI app, routes, dependencies, and Pydantic schemas
   database/               Connection manager, ORM models, source_db, target_db
@@ -57,51 +61,43 @@ src/
   orchestrator/           JobManager, BatchProcessor, CheckpointManager, RetryManager
   reporting/              Migration summary builder, JSON/HTML ReportGenerator, SignoffManager
   utils/                  Structured logger (logs/migratex.log) and quality summary helpers
-  validators/             Schema, reconciliation, data quality, transformation, aggregate, referential integrity, and DB validator
+  validators/             Schema, reconciliation, data quality, transformation, aggregate, referential integrity, checksum, and DB validator
   cli.py                  Standalone CLI runner
 tests/
-  unit/                   Orchestrator, mapper, CLI, and referential integrity unit tests
-  integration/            DB-to-DB migration, pause/resume, retry, checkpoint, and rollback tests
+  unit/                   Orchestrator, mapper, checksum, CLI, and referential integrity unit tests
+  integration/            DB-to-DB migration, pause/resume, retry, transaction/job rollback, and failure validation tests
   api/                    FastAPI endpoint tests via HTTPX/TestClient
   regression/             Backward compatibility tests for original ETL & negative fixtures
   performance/            10k-record throughput and memory regression checks
   aggregate/, comparison/, data_quality/, formats/, reconciliation/, schema/, transformation/
 ```
 
-## Quick Start (Local Python 3.12+)
+## Quick Start (Local Python 3.12+ / SQLite)
 
 ```bash
 python3.12 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-# 1. Apply Alembic schemas (defaults to local SQLite DBs under data/db/)
+# 1. Apply Alembic schemas (creates local SQLite DBs under data/db/)
 alembic upgrade head
 
 # 2. Run the original file-based ETL
 python run_etl.py
 
 # 3. Run the complete test suite with coverage and HTML/Allure reports
-pytest -v --cov=src --html=reports/pytest-report.html --self-contained-html
+./scripts/run_regression.sh
 
-# 4. Start the FastAPI server
+# 4. Run end-to-end curl API checks against an ephemeral FastAPI server
+./scripts/test_api.sh
+
+# 5. Start the FastAPI server manually (for Postman or Locust)
 uvicorn src.api.main:app --reload --port 8000
 ```
 
-## Running with PostgreSQL & Docker Compose
+## REST API Endpoints & Postman
 
-Start three isolated PostgreSQL 16 databases (`legacy_db`, `modern_db`, `metadata_db`) alongside the MigrateX FastAPI backend:
-
-```bash
-docker compose up --build
-```
-
-Environment variables supported by `DatabaseManager`:
-- `MIGRATEX_LEGACY_DB_URL` (e.g. `postgresql+psycopg://migratex:migratex_password@localhost:5433/legacy_db`)
-- `MIGRATEX_MODERN_DB_URL` (e.g. `postgresql+psycopg://migratex:migratex_password@localhost:5434/modern_db`)
-- `MIGRATEX_METADATA_DB_URL` (e.g. `postgresql+psycopg://migratex:migratex_password@localhost:5435/metadata_db`)
-
-## REST API Endpoints
+Import [postman/migratex.postman_collection.json](postman/migratex.postman_collection.json) into Postman or run `./scripts/test_api.sh`:
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -109,20 +105,20 @@ Environment variables supported by `DatabaseManager`:
 | `POST` | `/sources/seed` | Seed `legacy_db` from CSV or deterministic synthetic records |
 | `POST` | `/migrations` | Create migration job and partition records into batches |
 | `GET` | `/migrations` | List migration jobs (filterable by `?status=...`) |
-| `GET` | `/migrations/failed` | Detect failed or orphaned migration jobs |
+| `GET` | `/migrations/failed` | Detect failed or stale `RUNNING` migration jobs |
 | `GET` | `/migrations/{job_id}` | Retrieve job details, checkpoint progress, and batch statuses |
 | `POST` | `/migrations/{job_id}/start` | Start migration job (background worker by default) |
 | `POST` | `/migrations/{job_id}/pause` | Pause running/created migration job cleanly |
 | `POST` | `/migrations/{job_id}/resume` | Resume paused/failed job from last committed checkpoint |
 | `POST` | `/migrations/{job_id}/retry` | Retry failed batches |
-| `POST` | `/migrations/{job_id}/rollback` | Roll back target records created by the migration job |
-| `POST` | `/migrations/{job_id}/validate` | Run independent DB-to-DB validation engine |
-| `GET` | `/migrations/{job_id}/report` | Retrieve JSON or HTML (`?format=html`) migration quality report |
-| `POST` | `/migrations/{job_id}/signoff` | Submit gated `APPROVED` or `REJECTED` sign-off decision |
+| `POST` | `/migrations/{job_id}/rollback` | Restore pre-existing rows & delete job-created rows (`409` if worker alive) |
+| `POST` | `/migrations/{job_id}/validate` | Run independent DB-to-DB validation & SHA256 checksum engine |
+| `GET` | `/migrations/{job_id}/report` | Retrieve JSON or HTML (`?format=html`) proof report |
+| `POST` | `/migrations/{job_id}/signoff` | Submit gated simulated sign-off (`APPROVED` / `REJECTED`) |
 
-## Measured Benchmark Results (100,000 Customer Records + 100,000 Accounts)
+## Measured Benchmark Results (100,000 Customer Records + 100,000 Accounts on SQLite)
 
-Measured locally via `python performance/benchmark.py --records 100000 --batch-sizes 500 1000 5000` (see `performance/results/benchmark_summary.md`):
+Measured locally via `python performance/benchmark.py --records 100000 --batch-sizes 500 1000 5000` (see [performance/results/benchmark_summary.md](performance/results/benchmark_summary.md)):
 
 | Batch Size | Batches | Duration (s) | Throughput (rec/s) | Avg Batch (ms) | P95 Batch (ms) | Validation |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -133,30 +129,28 @@ Measured locally via `python performance/benchmark.py --records 100000 --batch-s
 ## Operational Scripts & Linux Troubleshooting
 
 ```bash
-# Seed source DB, create job, and migrate in batches
 ./scripts/start_migration.sh 1000 csv
-
-# Run independent validation on MIG-001
 ./scripts/run_validation.sh MIG-001
-
-# Generate JSON and HTML quality reports
 ./scripts/generate_report.sh MIG-001 reports
-
-# Execute full Pytest regression + coverage suite
 ./scripts/run_regression.sh
+./scripts/test_api.sh
 
 # Monitor structured migration logs & inspect errors
 tail -f logs/migratex.log
 grep "ERROR" logs/migratex.log
 ```
 
-## Pytest Markers
+## Packaging Without Virtual Environment
+
+Do not zip `venv/`. Create a clean source archive from Git so executable script permissions (`scripts/*.sh`) are preserved:
 
 ```bash
-pytest -m unit -v
-pytest -m integration -v
-pytest -m api -v
-pytest -m regression -v
-pytest -m performance -v
-pytest -m "smoke or schema or reconciliation or data_quality or transformation or aggregate" -v
+git archive --format=zip --output=migratex.zip HEAD
 ```
+
+## Limitations
+
+- **Local demo scope**: Designed and tested locally against SQLite databases. PostgreSQL support and `Dockerfile` / `docker-compose.yml` exist in code, but have not been verified in a running PostgreSQL or Docker environment.
+- **No authentication or authorization**: API endpoints and sign-off operations accept unauthenticated requests and free-form reviewer names.
+- **Simulated sign-off**: The sign-off workflow enforces automated validation gates locally for demonstration purposes rather than integrating an external identity provider or approval service.
+- **Single-host worker model**: Background migration execution uses in-process Python threads coordinated via SQLite metadata tables rather than a distributed task queue.

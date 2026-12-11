@@ -9,12 +9,17 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from sqlalchemy import select
 
 from src.database import source_db, target_db
 from src.database.connection import DatabaseManager, get_db_manager
-from src.database.models import MigrationValidation
+from src.database.models import LegacyAccount, LegacyCustomer, MigrationValidation
 from src.utils.logger import get_logger, log_migration_event
 from src.validators.aggregate_validator import compare_aggregates
+from src.validators.checksum_validator import (
+    validate_account_checksums,
+    validate_customer_checksums,
+)
 from src.validators.data_quality_validator import (
     assert_no_null_values,
     assert_valid_emails,
@@ -56,6 +61,8 @@ def validate_dataframes(
     *,
     source_accounts_df: pd.DataFrame | None = None,
     target_accounts_df: pd.DataFrame | None = None,
+    source_orm_customers: list[LegacyCustomer] | None = None,
+    source_orm_accounts: list[LegacyAccount] | None = None,
     expected_schema_path: str | Path = DEFAULT_SCHEMA_PATH,
 ) -> dict[str, Any]:
     """Validate migrated target datasets independently against source datasets."""
@@ -80,11 +87,28 @@ def validate_dataframes(
     if schema_errors:
         details["schema_errors"] = schema_errors
 
-    # 2. Record reconciliation
+    # 2. Record reconciliation (customers & accounts)
     source_count = int(len(source_df))
     target_count = int(len(target_df))
     missing_ids = find_missing_records(source_df, target_df) if not source_df.empty or not target_df.empty else set()
     extra_ids = find_extra_records(source_df, target_df) if not source_df.empty or not target_df.empty else set()
+
+    accounts_source_count = 0
+    accounts_target_count = 0
+    missing_account_ids: set[int] = set()
+    extra_account_ids: set[int] = set()
+    if source_accounts_df is not None and target_accounts_df is not None:
+        accounts_source_count = int(len(source_accounts_df))
+        accounts_target_count = int(len(target_accounts_df))
+        if not source_accounts_df.empty or not target_accounts_df.empty:
+            missing_account_ids = {
+                int(x)
+                for x in find_missing_records(source_accounts_df, target_accounts_df, key="account_id")
+            }
+            extra_account_ids = {
+                int(x)
+                for x in find_extra_records(source_accounts_df, target_accounts_df, key="account_id")
+            }
 
     preserved_mismatches: dict[str, list[Any]] = {}
     if not source_df.empty and not target_df.empty:
@@ -97,6 +121,10 @@ def validate_dataframes(
         details["missing_customer_ids"] = _sample_ids(missing_ids)
     if extra_ids:
         details["extra_customer_ids"] = _sample_ids(extra_ids)
+    if missing_account_ids:
+        details["missing_account_ids"] = _sample_ids(missing_account_ids)
+    if extra_account_ids:
+        details["extra_account_ids"] = _sample_ids(extra_account_ids)
     if preserved_mismatches:
         details["preserved_field_mismatches"] = preserved_mismatches
 
@@ -154,12 +182,59 @@ def validate_dataframes(
     if ref_errors:
         details["referential_integrity_errors"] = {k: _sample_ids(v) for k, v in ref_errors.items()}
 
+    # 7. SHA256 Checksum verification (expected transformed target vs actual target)
+    customer_checksum = validate_customer_checksums(
+        source_orm_customers if source_orm_customers is not None else source_df,
+        target_df,
+    )
+    account_checksum: dict[str, Any] | None = None
+    if source_accounts_df is not None and target_accounts_df is not None:
+        account_checksum = validate_account_checksums(
+            source_orm_accounts if source_orm_accounts is not None else source_accounts_df,
+            target_accounts_df,
+        )
+
+    checksum_mismatches = customer_checksum["mismatch_count"] + (
+        account_checksum["mismatch_count"] if account_checksum is not None else 0
+    )
+    checksum_ok = (
+        checksum_mismatches == 0
+        and customer_checksum["source_digest"] == customer_checksum["target_digest"]
+        and (
+            account_checksum is None
+            or account_checksum["source_digest"] == account_checksum["target_digest"]
+        )
+    )
+    checksum_details: dict[str, Any] = {
+        "customers": {
+            "mismatch_count": customer_checksum["mismatch_count"],
+            "mismatched_ids": _sample_ids(customer_checksum["mismatched_ids"]),
+            "source_digest": customer_checksum["source_digest"],
+            "target_digest": customer_checksum["target_digest"],
+        }
+    }
+    if account_checksum is not None:
+        checksum_details["accounts"] = {
+            "mismatch_count": account_checksum["mismatch_count"],
+            "mismatched_ids": _sample_ids(account_checksum["mismatched_ids"]),
+            "source_digest": account_checksum["source_digest"],
+            "target_digest": account_checksum["target_digest"],
+        }
+    details["checksums"] = checksum_details
+    details["account_counts"] = {
+        "source": accounts_source_count,
+        "target": accounts_target_count,
+    }
+
     checks = {
         "schema_validation": len(schema_errors) == 0,
         "record_reconciliation": (
             source_count == target_count
             and len(missing_ids) == 0
             and len(extra_ids) == 0
+            and accounts_source_count == accounts_target_count
+            and len(missing_account_ids) == 0
+            and len(extra_account_ids) == 0
             and len(preserved_mismatches) == 0
         ),
         "duplicate_detection": duplicate_count == 0,
@@ -167,6 +242,7 @@ def validate_dataframes(
         "transformation_validation": trans_mismatch_count == 0,
         "aggregate_validation": len(agg_mismatches) == 0,
         "referential_integrity": ref_error_count == 0,
+        "checksum_validation": checksum_ok,
     }
 
     overall_passed = all(checks.values())
@@ -174,13 +250,18 @@ def validate_dataframes(
         "status": "PASSED" if overall_passed else "FAILED",
         "source_count": source_count,
         "target_count": target_count,
+        "accounts_source_count": accounts_source_count,
+        "accounts_target_count": accounts_target_count,
         "missing_count": len(missing_ids),
         "extra_count": len(extra_ids),
+        "missing_account_count": len(missing_account_ids),
+        "extra_account_count": len(extra_account_ids),
         "duplicate_count": duplicate_count,
         "schema_mismatches": len(schema_errors),
         "transformation_mismatches": trans_mismatch_count,
         "aggregate_mismatches": len(agg_mismatches),
         "referential_integrity_errors": ref_error_count,
+        "checksum_mismatches": checksum_mismatches,
         "data_quality_errors": len(dq_errors),
         "checks": checks,
         "details": details,
@@ -202,6 +283,12 @@ def validate_database_migration(
     with manager.legacy_session() as src_sess:
         source_df = source_db.fetch_all_customers_df(src_sess, normalize_source_names=True)
         source_accounts_df = source_db.fetch_all_accounts_df(src_sess)
+        source_orm_customers = list(
+            src_sess.scalars(select(LegacyCustomer).order_by(LegacyCustomer.customer_id.asc())).all()
+        )
+        source_orm_accounts = list(
+            src_sess.scalars(select(LegacyAccount).order_by(LegacyAccount.account_id.asc())).all()
+        )
 
     with manager.modern_session() as tgt_sess:
         target_df = target_db.fetch_all_customers_df(tgt_sess)
@@ -212,6 +299,8 @@ def validate_database_migration(
         target_df,
         source_accounts_df=source_accounts_df,
         target_accounts_df=target_accounts_df,
+        source_orm_customers=source_orm_customers,
+        source_orm_accounts=source_orm_accounts,
         expected_schema_path=expected_schema_path,
     )
 
@@ -229,7 +318,19 @@ def validate_database_migration(
                 transformation_mismatches=result["transformation_mismatches"],
                 aggregate_mismatches=result["aggregate_mismatches"],
                 referential_integrity_errors=result["referential_integrity_errors"],
-                details_json=json.dumps({"checks": result["checks"], "details": result["details"]}),
+                details_json=json.dumps(
+                    {
+                        "checks": result["checks"],
+                        "details": result["details"],
+                        "metrics": {
+                            "accounts_source_count": result["accounts_source_count"],
+                            "accounts_target_count": result["accounts_target_count"],
+                            "missing_account_count": result["missing_account_count"],
+                            "extra_account_count": result["extra_account_count"],
+                            "checksum_mismatches": result["checksum_mismatches"],
+                        },
+                    }
+                ),
             )
             meta.add(record)
             meta.commit()
@@ -243,7 +344,11 @@ def validate_database_migration(
         (
             f"Validation {result['status']}: source={result['source_count']}, "
             f"target={result['target_count']}, missing={result['missing_count']}, "
-            f"duplicates={result['duplicate_count']}, ref_errors={result['referential_integrity_errors']}"
+            f"missing_accounts={result['missing_account_count']}, "
+            f"extra_accounts={result['extra_account_count']}, "
+            f"duplicates={result['duplicate_count']}, "
+            f"checksum_mismatches={result['checksum_mismatches']}, "
+            f"ref_errors={result['referential_integrity_errors']}"
         ),
         job_id=job_id,
         error_details=None if result["status"] == "PASSED" else json.dumps(result["details"]),

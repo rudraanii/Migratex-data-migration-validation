@@ -62,10 +62,15 @@ def build_migration_summary(
             "transformation_validation": False,
             "aggregate_validation": False,
             "referential_integrity": False,
+            "checksum_validation": False,
         }
         if latest_val is not None:
             parsed_details = json.loads(latest_val.details_json or "{}")
             checklist.update(parsed_details.get("checks", {}))
+            details_map = parsed_details.get("details", {})
+            metrics_map = parsed_details.get("metrics", {})
+            account_counts = details_map.get("account_counts", {})
+            checksums = details_map.get("checksums", {})
             passed_checks = sum(1 for v in checklist.values() if v)
             pass_percentage = round((passed_checks / len(checklist)) * 100.0, 2) if checklist else 0.0
             validation_summary = {
@@ -73,15 +78,32 @@ def build_migration_summary(
                 "status": latest_val.status,
                 "source_count": latest_val.source_count,
                 "target_count": latest_val.target_count,
+                "accounts_source_count": metrics_map.get("accounts_source_count", account_counts.get("source", 0)),
+                "accounts_target_count": metrics_map.get("accounts_target_count", account_counts.get("target", 0)),
                 "missing_count": latest_val.missing_count,
                 "extra_count": latest_val.extra_count,
+                "missing_account_count": metrics_map.get(
+                    "missing_account_count", len(details_map.get("missing_account_ids", []))
+                ),
+                "extra_account_count": metrics_map.get(
+                    "extra_account_count", len(details_map.get("extra_account_ids", []))
+                ),
                 "duplicate_count": latest_val.duplicate_count,
                 "schema_mismatches": latest_val.schema_mismatches,
                 "transformation_mismatches": latest_val.transformation_mismatches,
                 "aggregate_mismatches": latest_val.aggregate_mismatches,
                 "referential_integrity_errors": latest_val.referential_integrity_errors,
+                "checksum_mismatches": metrics_map.get(
+                    "checksum_mismatches",
+                    sum(
+                        c.get("mismatch_count", 0)
+                        for c in checksums.values()
+                        if isinstance(c, dict)
+                    ),
+                ),
+                "checksums": checksums,
                 "pass_percentage": pass_percentage,
-                "details": parsed_details.get("details", {}),
+                "details": details_map,
                 "validated_at": latest_val.validated_at.isoformat() if latest_val.validated_at else None,
             }
 

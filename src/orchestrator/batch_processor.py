@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
 import time
-from typing import Callable
+from typing import Any, Callable
 
 from sqlalchemy import func
 
 from src.database import source_db, target_db
 from src.database.connection import DatabaseManager
-from src.database.models import MigrationBatch, MigrationFailedRecord, MigrationJob
+from src.database.models import (
+    LegacyCustomer,
+    MigrationBatch,
+    MigrationFailedRecord,
+    MigrationJob,
+)
 from src.orchestrator.checkpoint_manager import CheckpointManager
 from src.orchestrator.retry_manager import RetryManager, is_recoverable_error
 from src.utils.logger import get_logger, log_migration_event
@@ -33,6 +39,31 @@ class BatchExecutionResult:
     error_message: str | None = None
 
 
+def _serialize_legacy_customer(customer: LegacyCustomer) -> dict[str, Any]:
+    return {
+        "customer_id": int(customer.customer_id),
+        "first_name": customer.first_name,
+        "last_name": customer.last_name,
+        "email_address": customer.email_address,
+        "phone": customer.phone,
+        "date_of_birth": customer.date_of_birth,
+        "country_code": customer.country_code,
+        "customer_status": customer.customer_status,
+        "registration_date": customer.registration_date,
+        "total_orders": int(customer.total_orders),
+        "total_spent": float(customer.total_spent),
+    }
+
+
+def _unresolved_failed_count(meta_session, job_id: str) -> int:
+    count = (
+        meta_session.query(func.count(MigrationFailedRecord.id))
+        .filter_by(job_id=job_id, resolved=False)
+        .scalar()
+    )
+    return int(count or 0)
+
+
 class BatchProcessor:
     """Executes individual migration batches with transactional rollback and retry support."""
 
@@ -46,6 +77,56 @@ class BatchProcessor:
         self.retry_manager = retry_manager or RetryManager()
         self.checkpoint_manager = checkpoint_manager or CheckpointManager()
         self.logger = get_logger(__name__)
+
+    def diagnose_batch_failure(
+        self,
+        job_id: str,
+        start_customer_id: int,
+        end_customer_id: int,
+    ) -> list[dict[str, Any]]:
+        """Re-run each record in a rollback-only transaction with savepoints to pinpoint bad records."""
+        with self.db_manager.legacy_session() as src_sess:
+            legacy_customers = source_db.fetch_customer_batch(
+                src_sess, start_customer_id, end_customer_id
+            )
+            legacy_accounts = source_db.fetch_accounts_by_customer_range(
+                src_sess, start_customer_id, end_customer_id
+            )
+
+        accounts_by_cid: dict[int, list] = defaultdict(list)
+        for account in legacy_accounts:
+            accounts_by_cid[int(account.customer_id)].append(account)
+
+        bad_records: list[dict[str, Any]] = []
+        with self.db_manager.modern_session() as tgt_sess:
+            tgt_sess.begin()
+            try:
+                for customer in legacy_customers:
+                    try:
+                        with tgt_sess.begin_nested():
+                            modern_cust = target_db.transform_legacy_customer_to_modern(
+                                customer, job_id=job_id
+                            )
+                            modern_accts = [
+                                target_db.transform_legacy_account_to_modern(acct, job_id=job_id)
+                                for acct in accounts_by_cid.get(int(customer.customer_id), [])
+                            ]
+                            target_db.upsert_customers_batch(tgt_sess, [modern_cust], commit=False)
+                            target_db.upsert_accounts_batch(tgt_sess, modern_accts, commit=False)
+                            tgt_sess.flush()
+                    except Exception as rec_exc:
+                        bad_records.append(
+                            {
+                                "customer_id": int(customer.customer_id),
+                                "payload_json": json.dumps(_serialize_legacy_customer(customer)),
+                                "error_type": type(rec_exc).__name__,
+                                "error_message": str(rec_exc),
+                            }
+                        )
+            finally:
+                tgt_sess.rollback()
+
+        return bad_records
 
     def process_batch(
         self,
@@ -84,7 +165,6 @@ class BatchProcessor:
 
         started_perf = time.perf_counter()
         attempt = 0
-        last_exc: Exception | None = None
 
         while True:
             try:
@@ -108,8 +188,15 @@ class BatchProcessor:
                     for a in legacy_accounts
                 ]
 
+                customer_ids = [c["customer_id"] for c in modern_customers]
+                account_ids = [a["account_id"] for a in modern_accounts]
+
                 with self.db_manager.modern_session() as tgt_sess:
                     try:
+                        with self.db_manager.metadata_session() as meta_snap:
+                            target_db.snapshot_existing_target_rows(
+                                tgt_sess, meta_snap, job_id, customer_ids, account_ids
+                            )
                         target_db.upsert_customers_batch(tgt_sess, modern_customers, commit=False)
                         target_db.upsert_accounts_batch(tgt_sess, modern_accounts, commit=False)
                         tgt_sess.commit()
@@ -142,6 +229,12 @@ class BatchProcessor:
                         committed_delta=processed,
                     )
 
+                    # Mark previously logged failed records for this batch as resolved on success
+                    meta.query(MigrationFailedRecord).filter_by(
+                        job_id=job_id, batch_number=batch_number, resolved=False
+                    ).update({"resolved": True})
+                    meta.flush()
+
                     completed_batches, processed_total = (
                         meta.query(
                             func.count(MigrationBatch.id),
@@ -159,12 +252,8 @@ class BatchProcessor:
                     job.completed_batches = int(completed_batches or 0)
                     job.failed_batches = int(failed_batches or 0)
                     job.processed_records = int(processed_total or 0)
+                    job.failed_records_count = _unresolved_failed_count(meta, job_id)
                     job.updated_at = datetime.now(timezone.utc)
-
-                    # Mark previously logged failed records for this batch as resolved on success
-                    meta.query(MigrationFailedRecord).filter_by(
-                        job_id=job_id, batch_number=batch_number, resolved=False
-                    ).update({"resolved": True})
                     meta.commit()
 
                 log_migration_event(
@@ -185,7 +274,6 @@ class BatchProcessor:
                 )
 
             except Exception as exc:
-                last_exc = exc
                 recoverable = is_recoverable_error(exc)
 
                 if self.retry_manager.can_retry(attempt, exc, max_retries=max_retries):
@@ -215,10 +303,19 @@ class BatchProcessor:
                     self.retry_manager.wait_before_retry(attempt - 1, base_delay=backoff_seconds)
                     continue
 
-                # Exhausted retries or non-recoverable failure -> record failure & leave target rolled back
+                # Exhausted retries or non-recoverable failure -> pinpoint bad records while keeping batch rolled back
                 duration_ms = round((time.perf_counter() - started_perf) * 1000.0, 2)
                 error_type = type(exc).__name__
                 error_msg = str(exc)
+
+                diagnosed_records: list[dict[str, Any]] = []
+                if not recoverable:
+                    try:
+                        diagnosed_records = self.diagnose_batch_failure(
+                            job_id, start_customer_id, end_customer_id
+                        )
+                    except Exception:
+                        diagnosed_records = []
 
                 with self.db_manager.metadata_session() as meta:
                     batch = (
@@ -235,31 +332,67 @@ class BatchProcessor:
                     batch.error_message = error_msg
                     batch.completed_at = datetime.now(timezone.utc)
 
-                    failed_entry = MigrationFailedRecord(
-                        job_id=job_id,
-                        batch_number=batch_number,
-                        customer_id=start_customer_id,
-                        payload_json=json.dumps(
-                            {
-                                "start_customer_id": start_customer_id,
-                                "end_customer_id": end_customer_id,
-                                "record_count": batch.record_count,
-                            }
-                        ),
-                        error_type=error_type,
-                        error_message=error_msg,
-                        recoverable=recoverable,
-                        resolved=False,
-                    )
-                    meta.add(failed_entry)
+                    if diagnosed_records:
+                        for bad in diagnosed_records:
+                            meta.add(
+                                MigrationFailedRecord(
+                                    job_id=job_id,
+                                    batch_number=batch_number,
+                                    customer_id=bad["customer_id"],
+                                    payload_json=bad["payload_json"],
+                                    error_type=bad["error_type"],
+                                    error_message=bad["error_message"],
+                                    recoverable=recoverable,
+                                    resolved=False,
+                                )
+                            )
+                    else:
+                        meta.add(
+                            MigrationFailedRecord(
+                                job_id=job_id,
+                                batch_number=batch_number,
+                                customer_id=start_customer_id,
+                                payload_json=json.dumps(
+                                    {
+                                        "start_customer_id": start_customer_id,
+                                        "end_customer_id": end_customer_id,
+                                        "record_count": batch.record_count,
+                                    }
+                                ),
+                                error_type=error_type,
+                                error_message=error_msg,
+                                recoverable=recoverable,
+                                resolved=False,
+                            )
+                        )
+                    meta.flush()
 
                     job.failed_batches = (
-                        meta.query(MigrationBatch).filter_by(job_id=job_id, status="FAILED").count()
+                        meta.query(func.count(MigrationBatch.id))
+                        .filter_by(job_id=job_id, status="FAILED")
+                        .scalar()
+                        or 0
                     )
-                    job.failed_records_count += batch.record_count
+                    job.failed_records_count = _unresolved_failed_count(meta, job_id)
                     job.error_message = f"Batch {batch_number:03d} failed ({error_type}): {error_msg}"
                     job.updated_at = datetime.now(timezone.utc)
                     meta.commit()
+
+                if diagnosed_records:
+                    for bad in diagnosed_records:
+                        log_migration_event(
+                            self.logger,
+                            logging.ERROR,
+                            "record_failed",
+                            (
+                                f"Record failure in batch {batch_number:03d}: "
+                                f"customer_id={bad['customer_id']} reason={bad['error_message']}"
+                            ),
+                            job_id=job_id,
+                            batch_id=batch_number,
+                            retry_count=attempt,
+                            error_details=f"{bad['error_type']}: {bad['error_message']}",
+                        )
 
                 log_migration_event(
                     self.logger,
