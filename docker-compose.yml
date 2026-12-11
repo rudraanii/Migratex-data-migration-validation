@@ -1,0 +1,83 @@
+services:
+  legacy_db:
+    image: postgres:16-alpine
+    container_name: migratex-legacy-db
+    environment:
+      POSTGRES_USER: migratex
+      POSTGRES_PASSWORD: migratex_password
+      POSTGRES_DB: legacy_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - legacy_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migratex -d legacy_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  modern_db:
+    image: postgres:16-alpine
+    container_name: migratex-modern-db
+    environment:
+      POSTGRES_USER: migratex
+      POSTGRES_PASSWORD: migratex_password
+      POSTGRES_DB: modern_db
+    ports:
+      - "5434:5432"
+    volumes:
+      - modern_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migratex -d modern_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  metadata_db:
+    image: postgres:16-alpine
+    container_name: migratex-metadata-db
+    environment:
+      POSTGRES_USER: migratex
+      POSTGRES_PASSWORD: migratex_password
+      POSTGRES_DB: metadata_db
+    ports:
+      - "5435:5432"
+    volumes:
+      - metadata_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migratex -d metadata_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migratex-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: migratex-api
+    environment:
+      MIGRATEX_LEGACY_DB_URL: postgresql+psycopg://migratex:migratex_password@legacy_db:5432/legacy_db
+      MIGRATEX_MODERN_DB_URL: postgresql+psycopg://migratex:migratex_password@modern_db:5432/modern_db
+      MIGRATEX_METADATA_DB_URL: postgresql+psycopg://migratex:migratex_password@metadata_db:5432/metadata_db
+    ports:
+      - "8000:8000"
+    depends_on:
+      legacy_db:
+        condition: service_healthy
+      modern_db:
+        condition: service_healthy
+      metadata_db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./logs:/app/logs
+      - ./reports:/app/reports
+
+volumes:
+  legacy_pgdata:
+  modern_pgdata:
+  metadata_pgdata:

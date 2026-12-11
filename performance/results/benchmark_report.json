@@ -1,0 +1,54 @@
+{
+  "generated_at": "2026-12-11T11:03:42.330512+00:00",
+  "record_count": 100000,
+  "results": [
+    {
+      "record_count": 100000,
+      "batch_size": 500,
+      "total_batches": 200,
+      "status": "COMPLETED",
+      "target_customers": 100000,
+      "seed_seconds": 4.098,
+      "migration_seconds": 12.662,
+      "throughput_records_per_sec": 7897.34,
+      "avg_batch_ms": 52.41,
+      "p95_batch_ms": 90.21,
+      "rss_delta_mb": 2.84,
+      "process_rss_mb": 105.29,
+      "peak_traced_memory_mb": 0.0,
+      "validation_status": "PASSED"
+    },
+    {
+      "record_count": 100000,
+      "batch_size": 1000,
+      "total_batches": 100,
+      "status": "COMPLETED",
+      "target_customers": 100000,
+      "seed_seconds": 4.306,
+      "migration_seconds": 10.731,
+      "throughput_records_per_sec": 9318.42,
+      "avg_batch_ms": 94.46,
+      "p95_batch_ms": 122.43,
+      "rss_delta_mb": 0.5,
+      "process_rss_mb": 136.0,
+      "peak_traced_memory_mb": 0.0,
+      "validation_status": "PASSED"
+    },
+    {
+      "record_count": 100000,
+      "batch_size": 5000,
+      "total_batches": 20,
+      "status": "COMPLETED",
+      "target_customers": 100000,
+      "seed_seconds": 4.187,
+      "migration_seconds": 9.504,
+      "throughput_records_per_sec": 10521.39,
+      "avg_batch_ms": 453.88,
+      "p95_batch_ms": 484.3,
+      "rss_delta_mb": -15.56,
+      "process_rss_mb": 152.08,
+      "peak_traced_memory_mb": 0.0,
+      "validation_status": "PASSED"
+    }
+  ]
+}

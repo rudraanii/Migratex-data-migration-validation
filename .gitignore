@@ -10,3 +10,10 @@ allure-report/
 .idea/
 .vscode/
 .env
+data/db/
+*.db
+*.sqlite
+*.sqlite3
+.coverage
+htmlcov/
+

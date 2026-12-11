@@ -1,4 +1,4 @@
-name: ETL Validation Tests
+name: MigrateX CI Pipeline
 
 on:
   push:
@@ -6,26 +6,57 @@ on:
   workflow_dispatch:
 
 jobs:
-  validate:
+  test-and-validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
-      - name: Run ETL
+
+      - name: Run file-based ETL baseline
         run: python run_etl.py
-      - name: Run validation suite
+
+      - name: Apply Alembic database schemas
+        run: alembic upgrade head
+
+      - name: Run unit, integration, API, regression, and ETL validation suites
         run: |
           mkdir -p reports
-          pytest -v --html=reports/pytest-report.html --self-contained-html --alluredir=reports/allure-results
-      - name: Upload test artifacts
+          pytest -v \
+            --cov=src \
+            --cov-report=xml:reports/coverage.xml \
+            --cov-report=term-missing \
+            --html=reports/pytest-report.html \
+            --self-contained-html \
+            --alluredir=reports/allure-results
+
+      - name: Run end-to-end CLI migration and quality report check
+        run: |
+          python -m src.cli seed --mode csv --csv-path data/source/customers_source.csv
+          python -m src.cli migrate --batch-size 10
+          python -m src.cli validate --job-id MIG-001
+          python -m src.cli report MIG-001 --output-dir reports
+
+      - name: Upload test and migration reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: etl-validation-reports
-          path: reports/
+          name: migratex-reports
+          path: |
+            reports/
+            logs/
           if-no-files-found: ignore
+
+  docker-build:
+    needs: test-and-validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build MigrateX Docker image
+        run: docker build -t migratex:ci .
