@@ -371,10 +371,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <header class="topbar">
       <div>
         <h1>MigrateX Control Dashboard</h1>
-        <p class="subtitle">Local SQLite database migration jobs, independent validation, and SHA256 checksum verification.</p>
+        <p class="subtitle">Database migration jobs, independent validation, and SHA256 checksum verification.</p>
       </div>
       <div class="health-bar" aria-label="System status">
         <span id="health-badge" class="badge">Checking DBs...</span>
+        <button type="button" id="api-key-btn">API Key</button>
         <button type="button" id="refresh-btn">Refresh</button>
       </div>
     </header>
@@ -433,7 +434,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </main>
 
     <footer>
-      Local demo UI served by FastAPI &middot; <a href="/docs">OpenAPI Docs</a> &middot; <a href="/health">Health JSON</a>
+      MigrateX Control UI served by FastAPI &middot; <a href="/docs">OpenAPI Docs</a> &middot; <a href="/health">Health JSON</a>
     </footer>
   </div>
 
@@ -480,8 +481,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
 
       async function apiFetch(url, options = {}) {
+        const apiKey = window.sessionStorage ? window.sessionStorage.getItem("migratex_api_key") : null;
+        const authHeaders = apiKey ? { "X-API-Key": apiKey } : {};
         const resp = await fetch(url, {
-          headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+          headers: { "Content-Type": "application/json", ...authHeaders, ...(options.headers || {}) },
           ...options,
         });
         const text = await resp.text();
@@ -500,9 +503,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
       async function loadHealth() {
         try {
-          const data = await apiFetch("/health");
-          const ok = data.status === "healthy";
-          healthBadge.textContent = ok ? "SQLite DBs: Healthy" : "SQLite DBs: Degraded";
+          const resp = await fetch("/health");
+          const data = await resp.json();
+          const ok = resp.ok && data.status === "healthy";
+          healthBadge.textContent = ok ? "Databases: Healthy" : "Databases: Degraded";
           healthBadge.className = `badge ${ok ? "badge-ok" : "badge-err"}`;
         } catch (err) {
           healthBadge.textContent = "DB Health Unavailable";
@@ -701,6 +705,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           renderReport(null);
         }
       }
+
+      document.getElementById("api-key-btn").addEventListener("click", async () => {
+        const current = window.sessionStorage ? (window.sessionStorage.getItem("migratex_api_key") || "") : "";
+        const entered = window.prompt("Enter MigrateX API key (leave empty to clear):", current);
+        if (entered === null) return;
+        if (window.sessionStorage) {
+          if (entered.trim()) {
+            window.sessionStorage.setItem("migratex_api_key", entered.trim());
+          } else {
+            window.sessionStorage.removeItem("migratex_api_key");
+          }
+        }
+        try {
+          await refreshAll();
+          setBanner(entered.trim() ? "API key updated for this session." : "API key cleared.", "ok");
+        } catch (err) {
+          setBanner(`API key check failed: ${err.message}`, "error");
+        }
+      });
 
       document.getElementById("refresh-btn").addEventListener("click", async () => {
         try {

@@ -6,9 +6,11 @@ from datetime import datetime, timezone
 import json
 import logging
 import threading
+import time
 from typing import Any
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from src.database import source_db, target_db
 from src.database.connection import DatabaseManager, get_db_manager
@@ -74,40 +76,49 @@ class JobManager:
         job_config = dict(config or {})
         job_config["backoff_seconds"] = backoff_seconds
 
-        with self.db_manager.metadata_session() as meta:
-            job_id = self._next_job_id(meta)
-            job = MigrationJob(
-                job_id=job_id,
-                source_name=source_name,
-                target_name=target_name,
-                status="CREATED",
-                batch_size=batch_size,
-                total_records=total_records,
-                processed_records=0,
-                failed_records_count=0,
-                total_batches=len(batch_ranges),
-                completed_batches=0,
-                failed_batches=0,
-                pause_requested=False,
-                max_retries=max_retries,
-                retry_count=0,
-                config_json=json.dumps(job_config),
-            )
-            meta.add(job)
-            for batch_number, start_id, end_id, count in batch_ranges:
-                meta.add(
-                    MigrationBatch(
+        job_id = ""
+        with self._lock:
+            for attempt in range(5):
+                with self.db_manager.metadata_session() as meta:
+                    job_id = self._next_job_id(meta)
+                    job = MigrationJob(
                         job_id=job_id,
-                        batch_number=batch_number,
-                        start_customer_id=start_id,
-                        end_customer_id=end_id,
-                        record_count=count,
-                        processed_count=0,
-                        status="PENDING",
+                        source_name=source_name,
+                        target_name=target_name,
+                        status="CREATED",
+                        batch_size=batch_size,
+                        total_records=total_records,
+                        processed_records=0,
+                        failed_records_count=0,
+                        total_batches=len(batch_ranges),
+                        completed_batches=0,
+                        failed_batches=0,
+                        pause_requested=False,
+                        max_retries=max_retries,
+                        retry_count=0,
+                        config_json=json.dumps(job_config),
                     )
-                )
-            self.checkpoint_manager.initialize_checkpoint(meta, job_id)
-            meta.commit()
+                    meta.add(job)
+                    for batch_number, start_id, end_id, count in batch_ranges:
+                        meta.add(
+                            MigrationBatch(
+                                job_id=job_id,
+                                batch_number=batch_number,
+                                start_customer_id=start_id,
+                                end_customer_id=end_id,
+                                record_count=count,
+                                processed_count=0,
+                                status="PENDING",
+                            )
+                        )
+                    self.checkpoint_manager.initialize_checkpoint(meta, job_id)
+                    try:
+                        meta.commit()
+                        break
+                    except IntegrityError:
+                        meta.rollback()
+                        if attempt == 4:
+                            raise
 
         log_migration_event(
             self.logger,
@@ -555,3 +566,33 @@ class JobManager:
         if worker is not None and worker.is_alive():
             worker.join(timeout=timeout)
         return self.get_job(job_id)
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """Signal active worker threads to pause cleanly and wait up to timeout seconds."""
+        with self._lock:
+            pause_events = list(self._pause_events.values())
+            active_workers = [
+                (jid, thread)
+                for jid, thread in self._workers.items()
+                if thread.is_alive()
+            ]
+
+        for event in pause_events:
+            event.set()
+
+        if not active_workers:
+            return
+
+        deadline = time.monotonic() + max(0.0, timeout)
+        for job_id, thread in active_workers:
+            remaining = max(0.0, deadline - time.monotonic())
+            if remaining > 0:
+                thread.join(timeout=remaining)
+            if thread.is_alive():
+                log_migration_event(
+                    self.logger,
+                    logging.WARNING,
+                    "worker_shutdown_timeout",
+                    "Worker thread did not finish before shutdown timeout",
+                    job_id=job_id,
+                )

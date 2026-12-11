@@ -35,26 +35,39 @@ def _configure_sqlite_engine(engine: Engine, is_memory: bool) -> None:
         conn.exec_driver_sql("BEGIN")
 
 
+def normalize_db_url(url: str) -> str:
+    """Normalize PostgreSQL URLs to use the installed psycopg v3 driver."""
+    stripped = url.strip()
+    if stripped.startswith("postgres://"):
+        return "postgresql+psycopg://" + stripped[len("postgres://") :]
+    if stripped.startswith("postgresql://"):
+        return "postgresql+psycopg://" + stripped[len("postgresql://") :]
+    return stripped
+
+
 def _build_engine(url: str) -> Engine:
-    is_sqlite = url.startswith("sqlite")
+    normalized_url = normalize_db_url(url)
+    is_sqlite = normalized_url.startswith("sqlite")
     if is_sqlite:
-        is_memory = url.endswith(":memory:") or "mode=memory" in url
+        is_memory = normalized_url.endswith(":memory:") or "mode=memory" in normalized_url
         if not is_memory:
-            db_file = url.replace("sqlite:///", "", 1)
+            db_file = normalized_url.replace("sqlite:///", "", 1).split("?", 1)[0]
             Path(db_file).parent.mkdir(parents=True, exist_ok=True)
         engine = create_engine(
-            url,
+            normalized_url,
             connect_args={"check_same_thread": False, "timeout": 30},
             future=True,
         )
         _configure_sqlite_engine(engine, is_memory=is_memory)
         return engine
 
+    pool_size = int(os.getenv("MIGRATEX_DB_POOL_SIZE", "5"))
+    max_overflow = int(os.getenv("MIGRATEX_DB_MAX_OVERFLOW", "10"))
     return create_engine(
-        url,
+        normalized_url,
         pool_pre_ping=True,
-        pool_size=10,
-        max_overflow=20,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
         future=True,
     )
 
@@ -68,22 +81,26 @@ class DatabaseManager:
         modern_url: str | None = None,
         metadata_url: str | None = None,
     ) -> None:
-        self.legacy_url = (
+        shared_url = os.getenv("DATABASE_URL")
+        self.legacy_url = normalize_db_url(
             legacy_url
             or os.getenv("MIGRATEX_LEGACY_DB_URL")
             or os.getenv("LEGACY_DB_URL")
+            or shared_url
             or _default_sqlite_url("legacy_db.sqlite")
         )
-        self.modern_url = (
+        self.modern_url = normalize_db_url(
             modern_url
             or os.getenv("MIGRATEX_MODERN_DB_URL")
             or os.getenv("MODERN_DB_URL")
+            or shared_url
             or _default_sqlite_url("modern_db.sqlite")
         )
-        self.metadata_url = (
+        self.metadata_url = normalize_db_url(
             metadata_url
             or os.getenv("MIGRATEX_METADATA_DB_URL")
             or os.getenv("METADATA_DB_URL")
+            or shared_url
             or _default_sqlite_url("metadata_db.sqlite")
         )
 

@@ -150,6 +150,17 @@ tail -f logs/migratex.log
 grep "ERROR" logs/migratex.log
 ```
 
+## Deploy on Render
+
+MigrateX includes [render.yaml](render.yaml), [.python-version](.python-version), and a hardened [Dockerfile](Dockerfile) for one-click deployment on Render:
+
+1. Push/connect the GitHub repository (`https://github.com/rudraanii/Migratex-data-migration-validation`) in the Render Dashboard (**New → Blueprint**).
+2. Render reads [render.yaml](render.yaml), builds the Docker web service (`healthCheckPath: /health`), provisions a managed PostgreSQL database (`migratex-db`), injects `DATABASE_URL`, runs `alembic upgrade head`, and starts `uvicorn` on `$PORT` (`--workers 1`).
+3. Alternatively, create a standalone **Web Service** (`Docker` or `Python 3.12`) without a database for an ephemeral SQLite demo, or attach any `DATABASE_URL` (`postgres://` / `postgresql://` URLs normalize automatically to `postgresql+psycopg://`).
+4. Optional security: set `MIGRATEX_API_KEY` in Render Environment settings to protect `/sources/*` and `/migrations/*` routes (use the dashboard's **API Key** button or `X-API-Key` / `Authorization: Bearer` headers).
+
+> Render Free-tier notes: Free web services spin down after 15 minutes of inactivity and use an ephemeral disk (SQLite data resets on restart/redeploy unless connected to PostgreSQL); Free PostgreSQL instances expire per Render's free-tier policy.
+
 ## Packaging Without Virtual Environment
 
 Do not zip `venv/`. Create a clean source archive from Git so executable script permissions (`scripts/*.sh`) are preserved:
@@ -160,8 +171,7 @@ git archive --format=zip --output=migratex.zip HEAD
 
 ## Limitations
 
-- **Local demo scope**: Designed and tested locally against SQLite databases. PostgreSQL support and `Dockerfile` / `docker-compose.yml` exist in code, but have not been verified in a running PostgreSQL or Docker environment.
-- **No authentication or authorization**: API endpoints and sign-off operations accept unauthenticated requests and free-form reviewer names.
-- **Simulated sign-off**: The sign-off workflow enforces automated validation gates locally for demonstration purposes rather than integrating an external identity provider or approval service.
-- **Single-host worker model**: Background migration execution uses in-process Python threads coordinated via SQLite metadata tables rather than a distributed task queue.
+- **Local demo & unverified live PostgreSQL/Docker runtime**: Verified locally and in CI on SQLite. PostgreSQL driver normalization, Alembic schemas, [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [render.yaml](render.yaml) are configured in code, but have not been exercised against a live Docker or PostgreSQL daemon in this local environment.
+- **Optional API-key auth & simulated sign-off**: Authentication is disabled by default unless `MIGRATEX_API_KEY` is configured, and sign-off records free-form reviewer names gated on local validation checks.
+- **Single-host worker model**: Background migration execution uses in-process Python threads, so web deployments must run single-process (`--workers 1` / 1 instance).
 - **Clean sample & synthetic dataset**: Validated against a 25-row sample CSV and deterministic Faker-generated records rather than messy, unnormalized production data.

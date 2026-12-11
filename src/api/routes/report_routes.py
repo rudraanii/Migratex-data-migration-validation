@@ -5,7 +5,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 
-from src.api.dependencies import get_job_manager, get_report_generator, get_signoff_manager
+from src.api.dependencies import (
+    get_job_manager,
+    get_report_generator,
+    get_signoff_manager,
+    require_api_key,
+)
 from src.api.schemas.report_schema import (
     MigrationReportResponse,
     SignoffRequest,
@@ -15,7 +20,7 @@ from src.orchestrator.job_manager import JobManager
 from src.reporting.report_generator import ReportGenerator
 from src.reporting.signoff_manager import SignoffManager
 
-router = APIRouter(tags=["reporting"])
+router = APIRouter(tags=["reporting"], dependencies=[Depends(require_api_key)])
 
 
 @router.get("/migrations/{job_id}/report", response_model=MigrationReportResponse)

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: migratex
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: migratex-db
+          property: connectionString
+      - key: MIGRATEX_LOG_TO_FILE
+        value: "false"
+      - key: MIGRATEX_SEED_BASE_DIR
+        value: data
+      - key: MIGRATEX_DB_POOL_SIZE
+        value: "5"
+      - key: MIGRATEX_DB_MAX_OVERFLOW
+        value: "10"
+
+databases:
+  - name: migratex-db
+    plan: free
+    databaseName: migratex
+    user: migratex

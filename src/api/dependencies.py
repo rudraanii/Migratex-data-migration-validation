@@ -2,12 +2,38 @@
 
 from __future__ import annotations
 
-from fastapi import Request
+import os
+import secrets
+
+from fastapi import Header, HTTPException, Request, status
 
 from src.database.connection import DatabaseManager, get_db_manager
 from src.orchestrator.job_manager import JobManager
 from src.reporting.report_generator import ReportGenerator
 from src.reporting.signoff_manager import SignoffManager
+
+
+def require_api_key(
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+) -> None:
+    """Enforce API key auth when MIGRATEX_API_KEY is configured."""
+    expected = os.getenv("MIGRATEX_API_KEY", "").strip()
+    if not expected:
+        return
+
+    candidate = (x_api_key or "").strip()
+    if not candidate and authorization:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() == "bearer":
+            candidate = token.strip()
+
+    if not candidate or not secrets.compare_digest(candidate, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def get_database_manager(request: Request) -> DatabaseManager:

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from src.api.dependencies import get_database_manager, get_job_manager
+from src.api.dependencies import get_database_manager, get_job_manager, require_api_key
 from src.api.schemas.migration_schema import (
     CreateMigrationRequest,
     MigrationJobDetailResponse,
@@ -19,7 +20,31 @@ from src.database import source_db
 from src.database.connection import DatabaseManager
 from src.orchestrator.job_manager import JobManager
 
-router = APIRouter(tags=["migrations"])
+router = APIRouter(tags=["migrations"], dependencies=[Depends(require_api_key)])
+
+
+def _resolve_safe_csv_path(raw_path: str) -> Path:
+    base_dir = Path(os.getenv("MIGRATEX_SEED_BASE_DIR", "data")).resolve()
+    candidate = Path(raw_path)
+    resolved = candidate.resolve() if candidate.is_absolute() else (Path.cwd() / candidate).resolve()
+    try:
+        resolved.relative_to(base_dir)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Source CSV path must reside inside '{base_dir.name}/'",
+        ) from exc
+    if resolved.suffix.lower() != ".csv":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Source CSV path must reference a .csv file",
+        )
+    if not resolved.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Source CSV file not found: {raw_path}",
+        )
+    return resolved
 
 
 @router.post("/sources/seed", response_model=SeedSourceResponse, status_code=status.HTTP_200_OK)
@@ -30,12 +55,7 @@ def seed_source_database(
     """Populate legacy_db from CSV or deterministic synthetic customer/account records."""
     with db_manager.legacy_session() as src_sess:
         if payload.mode == "csv":
-            csv_file = Path(payload.csv_path)
-            if not csv_file.exists():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Source CSV file not found: {csv_file}",
-                )
+            csv_file = _resolve_safe_csv_path(payload.csv_path)
             seeded = source_db.seed_from_csv(
                 src_sess, csv_file, generate_accounts=True, clear_existing=payload.clear_existing
             )
