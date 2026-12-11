@@ -1,0 +1,13 @@
+{
+  "customer_id": "integer",
+  "full_name": "string",
+  "email": "string",
+  "phone": "string",
+  "birth_date": "date",
+  "country": "string",
+  "status": "string",
+  "registration_date": "date",
+  "total_orders": "integer",
+  "total_spent": "float",
+  "customer_tier": "string"
+}

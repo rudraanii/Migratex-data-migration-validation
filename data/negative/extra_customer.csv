@@ -1,0 +1,2 @@
+customer_id,full_name,email,phone,birth_date,country,status,registration_date,total_orders,total_spent,customer_tier
+9999,Extra Customer,extra@example.com,+10000000000,1990-01-01,United States,ACTIVE,2024-01-01,1,100.00,BRONZE

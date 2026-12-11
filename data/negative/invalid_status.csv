@@ -1,0 +1,2 @@
+customer_id,full_name,email,phone,birth_date,country,status,registration_date,total_orders,total_spent,customer_tier
+1001,John Doe,JOHN.DOE@EXAMPLE.COM,+8801712345678,1990-04-12,BD,pending,2024-01-15,5,1250.50,SILVER
