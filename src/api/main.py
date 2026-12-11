@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 
+from src.api.routes.dashboard_routes import router as dashboard_router
 from src.api.routes.migration_routes import router as migration_router
 from src.api.routes.report_routes import router as report_router
 from src.api.routes.validation_routes import router as validation_router
@@ -47,6 +48,7 @@ def create_app(db_manager: DatabaseManager | None = None) -> FastAPI:
         overall = "healthy" if all(db_status.values()) else "degraded"
         return {"status": overall, "databases": db_status}
 
+    application.include_router(dashboard_router)
     application.include_router(migration_router)
     application.include_router(validation_router)
     application.include_router(report_router)

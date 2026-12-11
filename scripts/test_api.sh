@@ -56,7 +56,9 @@ assert_status() {
   echo "[PASS] $label (HTTP $actual)"
 }
 
-echo "1) Checking /health..."
+echo "1) Checking /health and / dashboard..."
+DASH_CODE="$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/")"
+assert_status "200" "$DASH_CODE" "GET / (dashboard)"
 HEALTH_CODE="$(curl -s -o /tmp/migratex_health.json -w "%{http_code}" "$BASE_URL/health")"
 assert_status "200" "$HEALTH_CODE" "GET /health"
 cat /tmp/migratex_health.json && echo ""

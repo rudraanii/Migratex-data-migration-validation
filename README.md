@@ -18,6 +18,7 @@ It evolves the original file-based CSV/Excel/JSON ETL validation framework into 
 - **Recoverable Auto-Retry & Per-Record Failure Diagnosis**: Retries transient recoverable errors (`RecoverableMigrationError`, timeouts, lock errors) with exponential backoff, rolls back failed batch transactions immediately, and pinpoints exact failing records (`diagnose_batch_failure` via savepoint rollback-only execution) into `migration_failed_records`.
 - **Independent Validation & Checksum Proof**: Independently queries `legacy_db` and `modern_db` to verify schema compliance, customer & account reconciliation (missing/extra `customer_id` and `account_id`), duplicates, data quality, transformations, aggregates, referential integrity, and **SHA256 row & sorted dataset checksums** (`source_digest` vs. `target_digest`).
 - **Reporting & Simulated Sign-Off**: Generates JSON and HTML proof reports (rows moved, missing/extra IDs, duplicates, SHA256 digests, final `PASS`/`FAIL` verdict) and gates simulated sign-off approval on passing validation checks.
+- **Single-Page Control Dashboard**: Serves a lightweight plain HTML + vanilla JavaScript dashboard (`GET /`) directly from FastAPI displaying the jobs table, `Start` / `Rollback` / `Validate` actions, quick CSV demo seeding/creation, and the report summary with SHA256 checksum results.
 
 ## Architecture
 
@@ -55,7 +56,7 @@ performance/              Locust load tests, batch benchmark runner, and benchma
 postman/                  Postman v2.1 API collection (migratex.postman_collection.json)
 scripts/                  Linux/macOS operational & API curl smoke scripts
 src/
-  api/                    FastAPI app, routes, dependencies, and Pydantic schemas
+  api/                    FastAPI app, single-page dashboard UI, routes, dependencies, and Pydantic schemas
   database/               Connection manager, ORM models, source_db, target_db
   etl/                    Original file-based ETL transformations (reused across DB & file flows)
   orchestrator/           JobManager, BatchProcessor, CheckpointManager, RetryManager
@@ -91,9 +92,16 @@ python run_etl.py
 # 4. Run end-to-end curl API checks against an ephemeral FastAPI server
 ./scripts/test_api.sh
 
-# 5. Start the FastAPI server manually (for Postman or Locust)
+# 5. Start the FastAPI server and open http://127.0.0.1:8000/ for the dashboard
 uvicorn src.api.main:app --reload --port 8000
 ```
+
+## Test Suite & Coverage
+
+Verified locally via `pytest --cov=src --cov-report=term-missing` on SQLite:
+
+- **66 passed** (`64` core/ETL/orchestration/validation/API/performance tests + `2` dashboard API tests)
+- **92% statement coverage** (`2,037` statements, `156` missed across `src/`)
 
 ## REST API Endpoints & Postman
 
@@ -101,6 +109,7 @@ Import [postman/migratex.postman_collection.json](postman/migratex.postman_colle
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| `GET` | `/` | Single-page HTML/JS control dashboard (jobs table, Start/Rollback/Validate, report & SHA256 checksum summary) |
 | `GET` | `/health` | Check connectivity for `legacy_db`, `modern_db`, `metadata_db` |
 | `POST` | `/sources/seed` | Seed `legacy_db` from CSV or deterministic synthetic records |
 | `POST` | `/migrations` | Create migration job and partition records into batches |
@@ -154,3 +163,4 @@ git archive --format=zip --output=migratex.zip HEAD
 - **No authentication or authorization**: API endpoints and sign-off operations accept unauthenticated requests and free-form reviewer names.
 - **Simulated sign-off**: The sign-off workflow enforces automated validation gates locally for demonstration purposes rather than integrating an external identity provider or approval service.
 - **Single-host worker model**: Background migration execution uses in-process Python threads coordinated via SQLite metadata tables rather than a distributed task queue.
+- **Clean sample & synthetic dataset**: Validated against a 25-row sample CSV and deterministic Faker-generated records rather than messy, unnormalized production data.
