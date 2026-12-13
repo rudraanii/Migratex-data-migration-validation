@@ -65,24 +65,68 @@ def test_seed_csv_rejects_path_traversal_and_non_csv(api_client):
 
 
 @pytest.mark.api
-def test_optional_api_key_protects_operational_routes_but_allows_health(api_client, monkeypatch):
+def test_optional_api_key_protects_write_routes_while_allowing_public_reads(api_client, monkeypatch):
     monkeypatch.setenv("MIGRATEX_API_KEY", "secret-deploy-token")
 
+    # Public read-only endpoints work without an API key
     assert api_client.get("/health").status_code == 200
     assert api_client.get("/").status_code == 200
+    assert api_client.get("/migrations").status_code == 200
 
-    assert api_client.get("/migrations").status_code == 401
-    assert api_client.get("/migrations", headers={"X-API-Key": "wrong-key"}).status_code == 401
+    # Mutating / diagnostic endpoints require the API key
+    assert api_client.post("/sources/seed", json={"mode": "csv"}).status_code == 401
+    assert api_client.post("/sources/seed", json={"mode": "csv"}, headers={"X-API-Key": "wrong-key"}).status_code == 401
+    assert api_client.post("/migrations", json={"batch_size": 10}).status_code == 401
+    assert api_client.get("/migrations/failed").status_code == 401
 
-    assert (
-        api_client.get("/migrations", headers={"X-API-Key": "secret-deploy-token"}).status_code
-        == 200
-    )
+    # Authenticated seed + create + start + validate + signoff succeed
+    auth_headers = {"Authorization": "Bearer secret-deploy-token"}
     assert (
         api_client.post(
             "/sources/seed",
             json={"mode": "csv", "csv_path": "data/source/customers_source.csv"},
-            headers={"Authorization": "Bearer secret-deploy-token"},
+            headers=auth_headers,
+        ).status_code
+        == 200
+    )
+    job_resp = api_client.post("/migrations", json={"batch_size": 10}, headers=auth_headers)
+    assert job_resp.status_code == 201
+    job_id = job_resp.json()["job_id"]
+
+    # Unauthenticated mutation attempts on that job are blocked
+    assert api_client.post(f"/migrations/{job_id}/start?background=false").status_code == 401
+    assert api_client.post(f"/migrations/{job_id}/pause").status_code == 401
+    assert api_client.post(f"/migrations/{job_id}/resume").status_code == 401
+    assert api_client.post(f"/migrations/{job_id}/retry").status_code == 401
+    assert api_client.post(f"/migrations/{job_id}/rollback").status_code == 401
+    assert api_client.post(f"/migrations/{job_id}/validate").status_code == 401
+    assert (
+        api_client.post(
+            f"/migrations/{job_id}/signoff",
+            json={"decision": "APPROVED", "reviewer": "qa"},
+        ).status_code
+        == 401
+    )
+    assert api_client.get(f"/migrations/{job_id}/report?save=true").status_code == 401
+
+    # Public read-only job, report, HTML report, and signoff views work without an API key
+    assert api_client.get(f"/migrations/{job_id}").status_code == 200
+    assert api_client.get(f"/migrations/{job_id}/report").status_code == 200
+    assert api_client.get(f"/migrations/{job_id}/report?format=html").status_code == 200
+    assert api_client.get(f"/migrations/{job_id}/signoffs").status_code == 200
+
+    # Authenticated start & validate succeed
+    assert (
+        api_client.post(
+            f"/migrations/{job_id}/start?background=false",
+            headers={"X-API-Key": "secret-deploy-token"},
+        ).status_code
+        == 200
+    )
+    assert (
+        api_client.post(
+            f"/migrations/{job_id}/validate",
+            headers={"X-API-Key": "secret-deploy-token"},
         ).status_code
         == 200
     )

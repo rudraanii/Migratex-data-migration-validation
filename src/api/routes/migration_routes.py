@@ -20,7 +20,7 @@ from src.database import source_db
 from src.database.connection import DatabaseManager
 from src.orchestrator.job_manager import JobManager
 
-router = APIRouter(tags=["migrations"], dependencies=[Depends(require_api_key)])
+router = APIRouter(tags=["migrations"])
 
 
 def _resolve_safe_csv_path(raw_path: str) -> Path:
@@ -47,7 +47,12 @@ def _resolve_safe_csv_path(raw_path: str) -> Path:
     return resolved
 
 
-@router.post("/sources/seed", response_model=SeedSourceResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/sources/seed",
+    response_model=SeedSourceResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_api_key)],
+)
 def seed_source_database(
     payload: SeedSourceRequest,
     db_manager: DatabaseManager = Depends(get_database_manager),
@@ -75,7 +80,12 @@ def seed_source_database(
     )
 
 
-@router.post("/migrations", response_model=MigrationJobResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/migrations",
+    response_model=MigrationJobResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_api_key)],
+)
 def create_migration_job(
     payload: CreateMigrationRequest,
     job_manager: JobManager = Depends(get_job_manager),
@@ -104,7 +114,11 @@ def list_migration_jobs(
     return [MigrationJobResponse.model_validate(j) for j in jobs]
 
 
-@router.get("/migrations/failed", response_model=list[MigrationJobResponse])
+@router.get(
+    "/migrations/failed",
+    response_model=list[MigrationJobResponse],
+    dependencies=[Depends(require_api_key)],
+)
 def list_failed_jobs(
     job_manager: JobManager = Depends(get_job_manager),
 ) -> list[MigrationJobResponse]:
@@ -126,7 +140,11 @@ def get_migration_job(
     return MigrationJobDetailResponse.model_validate(job)
 
 
-@router.post("/migrations/{job_id}/start", response_model=MigrationJobResponse)
+@router.post(
+    "/migrations/{job_id}/start",
+    response_model=MigrationJobResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def start_migration_job(
     job_id: str,
     background: bool = Query(default=True),
@@ -142,7 +160,11 @@ def start_migration_job(
     return MigrationJobResponse.model_validate(job)
 
 
-@router.post("/migrations/{job_id}/pause", response_model=MigrationJobResponse)
+@router.post(
+    "/migrations/{job_id}/pause",
+    response_model=MigrationJobResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def pause_migration_job(
     job_id: str,
     wait: bool = Query(default=False),
@@ -158,7 +180,11 @@ def pause_migration_job(
     return MigrationJobResponse.model_validate(job)
 
 
-@router.post("/migrations/{job_id}/resume", response_model=MigrationJobResponse)
+@router.post(
+    "/migrations/{job_id}/resume",
+    response_model=MigrationJobResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def resume_migration_job(
     job_id: str,
     background: bool = Query(default=True),
@@ -174,7 +200,11 @@ def resume_migration_job(
     return MigrationJobResponse.model_validate(job)
 
 
-@router.post("/migrations/{job_id}/retry", response_model=MigrationJobResponse)
+@router.post(
+    "/migrations/{job_id}/retry",
+    response_model=MigrationJobResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def retry_migration_job(
     job_id: str,
     background: bool = Query(default=True),
@@ -190,7 +220,11 @@ def retry_migration_job(
     return MigrationJobResponse.model_validate(job)
 
 
-@router.post("/migrations/{job_id}/rollback", response_model=RollbackResponse)
+@router.post(
+    "/migrations/{job_id}/rollback",
+    response_model=RollbackResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def rollback_migration_job(
     job_id: str,
     job_manager: JobManager = Depends(get_job_manager),

@@ -496,7 +496,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
         if (!resp.ok) {
           const detail = data && data.detail ? data.detail : `HTTP ${resp.status}`;
-          throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+          const msg = typeof detail === "string" ? detail : JSON.stringify(detail);
+          if (resp.status === 401) {
+            throw new Error(`${msg}. Click "API Key" (top-right) to unlock write actions.`);
+          }
+          throw new Error(msg);
         }
         return data;
       }

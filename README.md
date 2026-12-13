@@ -156,7 +156,7 @@ MigrateX includes [render.yaml](render.yaml), [.python-version](.python-version)
 1. Push/connect the GitHub repository (`https://github.com/rudraanii/Migratex-data-migration-validation`) in the Render Dashboard (**New → Blueprint**).
 2. Render reads [render.yaml](render.yaml), builds the Docker web service (`healthCheckPath: /health`), provisions a managed PostgreSQL database (`migratex-db`), injects `DATABASE_URL`, runs `alembic upgrade head`, and starts `uvicorn` on `$PORT` (`--workers 1`).
 3. Alternatively, create a standalone **Web Service** (`Docker` or `Python 3.12`) without a database for an ephemeral SQLite demo, or attach any `DATABASE_URL` (`postgres://` / `postgresql://` URLs normalize automatically to `postgresql+psycopg://`).
-4. Optional security: set `MIGRATEX_API_KEY` in Render Environment settings to protect `/sources/*` and `/migrations/*` routes (use the dashboard's **API Key** button or `X-API-Key` / `Authorization: Bearer` headers).
+4. Optional security: set `MIGRATEX_API_KEY` in Render Environment settings to protect write/execution routes (`POST /sources/seed`, `POST /migrations*`, `GET /migrations/failed`, and `?save=true` report writes) while keeping the dashboard and read-only job/report views publicly accessible (use the dashboard's **API Key** button or `X-API-Key` / `Authorization: Bearer` headers for write actions).
 
 > Render Free-tier notes: Free web services spin down after 15 minutes of inactivity and use an ephemeral disk (SQLite data resets on restart/redeploy unless connected to PostgreSQL); Free PostgreSQL instances expire per Render's free-tier policy.
 

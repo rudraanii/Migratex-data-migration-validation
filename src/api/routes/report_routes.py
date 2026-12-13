@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 
 from src.api.dependencies import (
@@ -20,7 +20,7 @@ from src.orchestrator.job_manager import JobManager
 from src.reporting.report_generator import ReportGenerator
 from src.reporting.signoff_manager import SignoffManager
 
-router = APIRouter(tags=["reporting"], dependencies=[Depends(require_api_key)])
+router = APIRouter(tags=["reporting"])
 
 
 @router.get("/migrations/{job_id}/report", response_model=MigrationReportResponse)
@@ -28,9 +28,14 @@ def get_migration_report(
     job_id: str,
     report_format: str = Query(default="json", alias="format", pattern="^(json|html)$"),
     save: bool = Query(default=False),
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
     generator: ReportGenerator = Depends(get_report_generator),
 ):
     """Retrieve a migration quality report in JSON or HTML format."""
+    if save:
+        require_api_key(authorization=authorization, x_api_key=x_api_key)
+
     try:
         summary = generator.generate_summary(job_id)
     except KeyError as exc:
@@ -48,6 +53,7 @@ def get_migration_report(
     "/migrations/{job_id}/signoff",
     response_model=SignoffResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_api_key)],
 )
 def submit_migration_signoff(
     job_id: str,
