@@ -598,7 +598,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <span class="badge">Job: ${jid}</span>
           <span class="badge ${statusBadgeClass(verdict)}">Verdict: ${escHtml(verdict)}</span>
           <span class="badge ${statusBadgeClass(summary.approval_status)}">Sign-off: ${escHtml(summary.approval_status)}</span>
-          <a href="/migrations/${encodeURIComponent(summary.job_id)}/report?format=html" target="_blank" rel="noopener">Full HTML Report</a>
+          <a href="/migrations/${encodeURIComponent(summary.job_id)}/report?format=html" data-auth-report="true" target="_blank" rel="noopener">Full HTML Report</a>
         `;
 
         const srcCust = val ? val.source_count : summary.total_records;
@@ -826,6 +826,28 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           await loadJobs(false);
         } finally {
           btn.disabled = false;
+        }
+      });
+
+      reportBadges.addEventListener("click", async (event) => {
+        const link = event.target.closest("a[data-auth-report]");
+        if (!link) return;
+        const apiKey = window.sessionStorage ? window.sessionStorage.getItem("migratex_api_key") : null;
+        if (!apiKey) return;
+        event.preventDefault();
+        try {
+          const resp = await fetch(link.getAttribute("href"), {
+            headers: { "X-API-Key": apiKey },
+          });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const html = await resp.text();
+          const blobUrl = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+          window.open(blobUrl, "_blank", "noopener");
+          window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        } catch (err) {
+          setBanner(`Failed to open HTML report: ${err.message}`, "error");
         }
       });
 

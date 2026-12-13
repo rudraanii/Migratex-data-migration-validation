@@ -61,8 +61,8 @@ def _build_engine(url: str) -> Engine:
         _configure_sqlite_engine(engine, is_memory=is_memory)
         return engine
 
-    pool_size = int(os.getenv("MIGRATEX_DB_POOL_SIZE", "5"))
-    max_overflow = int(os.getenv("MIGRATEX_DB_MAX_OVERFLOW", "10"))
+    pool_size = int(os.getenv("MIGRATEX_DB_POOL_SIZE") or "5")
+    max_overflow = int(os.getenv("MIGRATEX_DB_MAX_OVERFLOW") or "10")
     return create_engine(
         normalized_url,
         pool_pre_ping=True,

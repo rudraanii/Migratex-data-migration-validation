@@ -227,3 +227,41 @@ def test_postgresql_upsert_statements_compile_cleanly():
     assert "ON CONFLICT (customer_id) DO UPDATE SET" in leg_sql
 
 
+@pytest.mark.unit
+def test_build_engine_handles_empty_pool_env_vars(monkeypatch):
+    from src.database.connection import _build_engine
+
+    captured: dict[str, object] = {}
+
+    def fake_create_engine(url: str, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return "pg-engine"
+
+    monkeypatch.setenv("MIGRATEX_DB_POOL_SIZE", "")
+    monkeypatch.setenv("MIGRATEX_DB_MAX_OVERFLOW", "")
+    monkeypatch.setattr("src.database.connection.create_engine", fake_create_engine)
+
+    engine = _build_engine("postgresql://u:p@host:5432/migratex")
+    assert engine == "pg-engine"
+    assert captured["pool_size"] == 5
+    assert captured["max_overflow"] == 10
+    assert captured["pool_pre_ping"] is True
+
+
+@pytest.mark.unit
+def test_render_deployment_files_are_consistent():
+    root = Path(__file__).resolve().parents[2]
+    render_yaml = (root / "render.yaml").read_text(encoding="utf-8")
+    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    start_script = (root / "scripts/start_server.sh").read_text(encoding="utf-8")
+
+    assert "runtime: docker" in render_yaml
+    assert "healthCheckPath: /health" in render_yaml
+    assert "property: connectionString" in render_yaml
+    assert 'CMD ["./scripts/start_server.sh"]' in dockerfile
+    assert "alembic upgrade head" in start_script
+    assert "uvicorn src.api.main:app" in start_script
+    assert "--workers 1" in start_script
+
+
