@@ -5,7 +5,6 @@
 ## Overview
 
 **MigrateX** is a local automated database migration, orchestration, validation, reporting, and load-testing platform built on Python 3.12, FastAPI, SQLAlchemy, Alembic, SQLite, Pytest, and Locust.
-https://migratex.onrender.com
 
 > Note: All local tests, CLI migrations, API smoke checks, and benchmarks are verified on **SQLite**. PostgreSQL connection/Docker support exists in code ([connection.py](src/database/connection.py), [docker-compose.yml](docker-compose.yml)) but is **not verified** in a live PostgreSQL or Docker runtime in this environment.
 
